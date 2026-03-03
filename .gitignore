@@ -1,0 +1,26 @@
+/target
+**/*.rs.bk
+*.pdb
+.env
+*.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Models (large files)
+models/
+*.gguf
+*.safetensors
+*.bin
+!src/**/*.bin
+
+# Config (user-specific)
+config/local.toml

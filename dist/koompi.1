@@ -1,0 +1,518 @@
+.\" koompi(1) - Unified Tool for Arch Linux
+.\" Generated for koompi 0.1.0
+.TH KOOMPI 1 "2025-01-01" "koompi 0.1.0" "Koompi Manual"
+.SH NAME
+koompi \- unified tool for Arch Linux: AI inference + package management + system utilities
+.SH SYNOPSIS
+.B koompi
+[\fIOPTIONS\fR]
+.I COMMAND
+[\fICOMMAND-OPTIONS\fR]
+.SH DESCRIPTION
+\fBkoompi\fR is a single, powerful CLI for Arch Linux that combines local AI inference (using
+candle), package management (pacman/AUR), system utilities, and a built-in AI assistant.
+Commands are context-obvious \[em] no \fBai\fR or \fBpkg\fR prefixes needed.
+.SH GLOBAL OPTIONS
+.TP
+.BR \-\-log\-level " " \fILEVEL\fR
+Set log level. One of: \fBtrace\fR, \fBdebug\fR, \fBinfo\fR, \fBwarn\fR, \fBerror\fR.
+Can also be set via the \fBKOOMPI_LOG\fR environment variable.
+.TP
+.BR \-\-version
+Print version information and exit.
+.TP
+.BR \-h ", " \-\-help
+Print help information and exit.
+.SH PACKAGE COMMANDS
+.SS install (alias: i)
+Install packages from the official repositories or the AUR.
+.PP
+.B koompi install
+[\fB\-\-aur\fR]
+[\fB\-v\fR|\fB\-\-verbose\fR]
+.IR PACKAGE ...
+.TP
+.BR \-\-aur
+Install from AUR using paru or yay.
+.TP
+.BR \-v ", " \-\-verbose
+Show verbose installation details.
+.SS remove (alias: r)
+Remove installed packages.
+.PP
+.B koompi remove
+[\fB\-\-with\-deps\fR]
+[\fB\-\-purge\fR]
+.IR PACKAGE ...
+.TP
+.BR \-\-with\-deps
+Remove the package and its dependencies (\fBpacman \-Rns\fR).
+.TP
+.BR \-\-purge
+Also remove configuration files.
+.SS update (alias: u)
+Update the system or specific packages.
+.PP
+.B koompi update
+[\fB\-\-aur\fR]
+[\fB\-\-dry\-run\fR]
+[\fIPACKAGE\fR ...]
+.TP
+.BR \-\-aur
+Include AUR packages in the update.
+.TP
+.BR \-\-dry\-run
+Show what would be updated without making changes.
+.SS search (alias: s)
+Search for packages or AI models.
+.PP
+.B koompi search
+[\fB\-\-aur\fR]
+[\fB\-\-all\fR]
+[\fB\-\-models\fR]
+[\fB\-v\fR|\fB\-\-verbose\fR]
+.I QUERY
+.TP
+.BR \-\-aur
+Search only in AUR.
+.TP
+.BR \-\-all
+Search official repositories and AUR.
+.TP
+.BR \-\-models
+Search for AI models instead of packages.
+.TP
+.BR \-v ", " \-\-verbose
+Show detailed search results.
+.SS info
+Show package or system information.
+.PP
+.B koompi info
+[\fB\-\-installed\fR]
+[\fB\-\-deps\fR]
+[\fB\-\-ai\fR]
+[\fINAME\fR]
+.TP
+.BR \-\-installed
+Show information for the installed version.
+.TP
+.BR \-\-deps
+Show the dependency tree.
+.TP
+.BR \-\-ai
+Show AI system information (GPU, memory, features).
+.SS list (alias: ls)
+List installed packages or downloaded AI models.
+.PP
+.B koompi list
+[\fB\-\-models\fR]
+[\fB\-v\fR|\fB\-\-verbose\fR]
+[\fB\-\-explicit\fR]
+[\fB\-\-size\fR]
+[\fB\-\-export\fR \fIFILE\fR]
+.TP
+.BR \-\-models
+List downloaded AI models instead of packages.
+.TP
+.BR \-v ", " \-\-verbose
+Show detailed info (versions, sizes).
+.TP
+.BR \-\-explicit
+List only explicitly installed packages.
+.TP
+.BR \-\-size
+Sort by installed size.
+.TP
+.BR \-\-export " " \fIFILE\fR
+Export the package list to a file.
+.SS clean
+Clean the package cache.
+.PP
+.B koompi clean
+[\fB\-\-aggressive\fR]
+[\fB\-\-dry\-run\fR]
+.TP
+.BR \-\-aggressive
+Aggressive clean; keep only current package versions.
+.TP
+.BR \-\-dry\-run
+Show what would be cleaned without making changes.
+.SS orphan
+Find or remove orphan packages.
+.PP
+.B koompi orphan
+[\fB\-\-remove\fR]
+[\fB\-\-confirm\fR]
+.TP
+.BR \-\-remove
+Remove orphan packages.
+.TP
+.BR \-\-confirm
+Ask for confirmation before removing.
+.SH AI COMMANDS
+.SS server (alias: serve)
+Start the AI inference server with an OpenAI-compatible API.
+.PP
+.B koompi server
+[\fIOPTIONS\fR]
+.I MODEL
+.TP
+.BR \-H ", " \-\-host " " \fIHOST\fR
+Host to bind the server to (default: \fB127.0.0.1\fR).
+.TP
+.BR \-p ", " \-\-port " " \fIPORT\fR
+Port to listen on (default: \fB8000\fR).
+.TP
+.BR \-c ", " \-\-context\-length " " \fIN\fR
+Maximum context length (default: \fB4096\fR).
+.TP
+.BR \-t ", " \-\-max\-tokens " " \fIN\fR
+Maximum tokens to generate (default: \fB2048\fR).
+.TP
+.BR \-\-temperature " " \fIFLOAT\fR
+Sampling temperature (default: \fB0.7\fR).
+.TP
+.BR \-b ", " \-\-batch\-size " " \fIN\fR
+Maximum concurrent processing batches (default: \fB32\fR).
+.TP
+.BR \-\-memory " " \fILIMIT\fR
+Memory limit, e.g., \fB8GB\fR.
+.TP
+.BR \-k ", " \-\-api\-key " " \fIKEY\fR
+Require an API key for authentication.
+.TP
+.BR \-g ", " \-\-gpu " " \fIFLOAT\fR
+GPU utilization from 0.0 to 1.0 (\fB\-1\fR for automatic).
+.SS download
+Download an AI model from HuggingFace.
+.PP
+.B koompi download
+.I MODEL
+.TP
+\fIMODEL\fR is a HuggingFace model identifier, for example
+\fBmistralai/Mistral-7B-Instruct-v0.3\fR.
+.SS bench
+Benchmark an AI model.
+.PP
+.B koompi bench
+[\fB\-\-prompts\fR \fIN\fR]
+.I MODEL
+.TP
+.BR \-\-prompts " " \fIN\fR
+Number of prompts to run (default: \fB100\fR).
+.SS ask
+Ask the built-in AI assistant a question about Arch Linux.
+.PP
+.B koompi ask
+[\fB\-m\fR|\fB\-\-model\fR \fINAME\fR]
+[\fB\-\-max\-tokens\fR \fIN\fR]
+[\fB\-\-with\-context\fR]
+.IR QUESTION ...
+.TP
+.BR \-m ", " \-\-model " " \fINAME\fR
+Model to use (default: auto-detect best available).
+.TP
+.BR \-\-max\-tokens " " \fIN\fR
+Maximum tokens in the response (default: \fB1024\fR).
+.TP
+.BR \-\-with\-context
+Include live system context (disk, memory, packages) in the prompt.
+.SS chat
+Start an interactive chat session with the AI assistant.
+.PP
+.B koompi chat
+[\fB\-m\fR|\fB\-\-model\fR \fINAME\fR]
+[\fB\-\-system\-prompt\fR \fITEXT\fR]
+.TP
+.BR \-m ", " \-\-model " " \fINAME\fR
+Model to use (default: auto-detect best available).
+.TP
+.BR \-\-system\-prompt " " \fITEXT\fR
+Override the system prompt.
+.SH SYSTEM COMMANDS
+Accessed via \fBkoompi sys\fR \fISUBCOMMAND\fR.
+.SS sys info
+Show system information (kernel, CPU, RAM, disk).
+.SS sys health
+Run a system health check (mirror status, orphans, failed services).
+.SS sys optimize
+Show system optimization tips.
+.SS sys disk
+Disk usage analysis.
+.SS sys memory
+Memory usage analysis.
+.SH CONFIG COMMANDS
+Accessed via \fBkoompi config\fR \fISUBCOMMAND\fR.
+.SS config set \fIKEY\fR \fIVALUE\fR
+Set a configuration value. Example: \fBkoompi config set ai.port 9000\fR.
+.SS config get \fIKEY\fR
+Get a configuration value. Example: \fBkoompi config get ai.port\fR.
+.SS config init
+Initialize koompi configuration with defaults.
+.SH BACKUP COMMANDS
+Accessed via \fBkoompi backup\fR \fISUBCOMMAND\fR.
+.SS backup create
+Create a system backup snapshot.
+.PP
+.B koompi backup create
+[\fB\-\-name\fR \fINAME\fR]
+[\fB\-\-dots\fR]
+[\fB\-v\fR|\fB\-\-verbose\fR]
+.TP
+.BR \-\-name " " \fINAME\fR
+Custom name for this backup (default: timestamp).
+.TP
+.BR \-\-dots
+Include dotfiles and \fI~/.config\fR directories.
+.TP
+.BR \-v ", " \-\-verbose
+Show detailed progress.
+.PP
+Saves package lists (official + AUR), pacman.conf, koompi config, systemd user units,
+and system metadata to \fI~/.local/share/koompi/backups/\fR.
+.SS backup restore
+Restore from a previous backup.
+.PP
+.B koompi backup restore
+[\fB\-\-packages\fR]
+[\fB\-\-config\fR]
+[\fB\-\-dots\fR]
+[\fB\-\-dry\-run\fR]
+.I NAME
+.TP
+.BR \-\-packages
+Restore packages only.
+.TP
+.BR \-\-config
+Restore configuration files only.
+.TP
+.BR \-\-dots
+Restore dotfiles only.
+.TP
+.BR \-\-dry\-run
+Show what would be restored without making changes.
+.SS backup list
+List available backups.
+.PP
+.B koompi backup list
+[\fB\-v\fR|\fB\-\-verbose\fR]
+.SS backup diff
+Compare current system state with a backup.
+.PP
+.B koompi backup diff
+.I NAME
+.SH MONITOR COMMANDS
+Accessed via \fBkoompi monitor\fR (alias: \fBmon\fR) \fISUBCOMMAND\fR.
+.PP
+All monitor subcommands accept:
+.TP
+.BR \-\-interval " " \fIMS\fR
+Refresh interval in milliseconds (default: \fB1000\fR).
+.TP
+.BR \-\-count " " \fIN\fR
+Number of refresh cycles (default: \fB0\fR = infinite).
+.SS monitor dashboard
+Live dashboard showing CPU, memory, and top processes.
+.PP
+.B koompi monitor dashboard
+[\fB\-\-interval\fR \fIMS\fR]
+[\fB\-\-count\fR \fIN\fR]
+.SS monitor cpu
+Per-core CPU utilisation with progress bars.
+.PP
+.B koompi monitor cpu
+[\fB\-\-interval\fR \fIMS\fR]
+[\fB\-\-count\fR \fIN\fR]
+.SS monitor mem
+Memory and swap usage with progress bars.
+.PP
+.B koompi monitor mem
+[\fB\-\-interval\fR \fIMS\fR]
+[\fB\-\-count\fR \fIN\fR]
+.SS monitor proc
+Top processes sorted by CPU or memory usage.
+.PP
+.B koompi monitor proc
+[\fB\-\-mem\fR]
+[\fB\-n\fR \fILIMIT\fR]
+[\fB\-\-interval\fR \fIMS\fR]
+[\fB\-\-count\fR \fIN\fR]
+.TP
+.BR \-\-mem
+Sort by memory usage instead of CPU.
+.TP
+.BR \-n " " \fILIMIT\fR
+Number of processes to show (default: \fB15\fR).
+.SS monitor io
+Disk I/O statistics (reads/writes per second).
+.PP
+.B koompi monitor io
+[\fB\-\-interval\fR \fIMS\fR]
+[\fB\-\-count\fR \fIN\fR]
+.SH NETWORK COMMANDS
+Accessed via \fBkoompi net\fR \fISUBCOMMAND\fR.
+.SS net status
+Show network interfaces, IP addresses, default gateway, and DNS servers.
+.SS net ping
+Ping a host with coloured output.
+.PP
+.B koompi net ping
+[\fB\-c\fR \fICOUNT\fR]
+.I HOST
+.TP
+.BR \-c " " \fICOUNT\fR
+Number of ping packets (default: \fB4\fR).
+.SS net dns
+DNS lookup for a hostname.
+.PP
+.B koompi net dns
+[\fB\-v\fR|\fB\-\-verbose\fR]
+.I HOST
+.TP
+.BR \-v ", " \-\-verbose
+Show detailed DNS info (uses dig/drill).
+.SS net ports
+Show open/listening ports.
+.PP
+.B koompi net ports
+[\fB\-a\fR|\fB\-\-all\fR]
+.TP
+.BR \-a ", " \-\-all
+Show all ports (not just listening).
+.SS net speed
+Simple download bandwidth and latency test (curl-based).
+.SS net trace
+Run traceroute to a host.
+.PP
+.B koompi net trace
+[\fB\-\-max\-hops\fR \fIN\fR]
+.I HOST
+.TP
+.BR \-\-max\-hops " " \fIN\fR
+Maximum hops (default: \fB30\fR).
+.SH DEVELOPMENT COMMANDS
+Accessed via \fBkoompi dev\fR \fISUBCOMMAND\fR.
+.SS dev env
+Show detected development tools: compilers, runtimes, build tools, editors.
+.SS dev clean
+Remove build artifacts recursively (target/, node_modules/, __pycache__/, etc.).
+.PP
+.B koompi dev clean
+[\fIPATH\fR]
+[\fB\-\-dry\-run\fR]
+[\fB\-v\fR|\fB\-\-verbose\fR]
+.TP
+\fIPATH\fR
+Directory to scan (default: current directory).
+.TP
+.BR \-\-dry\-run
+Show what would be cleaned without deleting.
+.TP
+.BR \-v ", " \-\-verbose
+Show detailed output.
+.SS dev deps
+Check or install essential development packages.
+.PP
+.B koompi dev deps
+[\fB\-\-install\fR]
+.TP
+.BR \-\-install
+Install missing packages automatically.
+.SS dev init
+Scaffold a new project from a template.
+.PP
+.B koompi dev init
+.I TEMPLATE NAME
+.TP
+\fITEMPLATE\fR is one of: \fBrust\fR, \fBpython\fR, \fBnode\fR, \fBc\fR, \fBcpp\fR, \fBgo\fR.
+.TP
+\fINAME\fR is the project name (also the directory name).
+.SH FILES
+.TP
+.I ~/.config/koompi/config.toml
+User configuration file.
+.TP
+.I ~/.cache/koompi/models/
+Downloaded AI model files.
+.TP
+.I ~/.local/share/koompi/backups/
+System backup snapshots.
+.TP
+.I /usr/share/koompi/default.toml
+System-wide default configuration.
+.SH ENVIRONMENT
+.TP
+.B KOOMPI_LOG
+Sets the log level (trace, debug, info, warn, error).
+.TP
+.B KOOMPI_BENCH_MODEL
+Model directory for benchmarking (\fBcargo bench\fR).
+.SH EXAMPLES
+.nf
+# Install packages
+koompi install firefox vlc
+
+# Install from AUR
+koompi install \-\-aur paru-bin
+
+# Full system update including AUR
+koompi update \-\-aur
+
+# Search everything
+koompi search \-\-all neovim
+
+# Start AI server
+koompi server llama-3.2-3b \-p 9000
+
+# Ask the AI assistant
+koompi ask "how to fix pacman keyring"
+
+# Interactive AI chat
+koompi chat
+
+# System health check
+koompi sys health
+
+# Show AI hardware info
+koompi info \-\-ai
+
+# Create a full backup with dotfiles
+koompi backup create \-\-dots \-\-name pre\-upgrade
+
+# Compare system with a backup
+koompi backup diff pre\-upgrade
+
+# Live system dashboard
+koompi monitor dashboard
+
+# Top processes by memory
+koompi mon proc \-\-mem \-n 20
+
+# Network status overview
+koompi net status
+
+# Ping with 10 packets
+koompi net ping \-c 10 archlinux.org
+
+# Check development tools
+koompi dev env
+
+# Clean build artifacts (dry run)
+koompi dev clean \-\-dry\-run
+
+# Scaffold a new Rust project
+koompi dev init rust my\-tool
+.fi
+.SH EXIT STATUS
+.TP
+.B 0
+Successful operation.
+.TP
+.B 1
+General error (invalid arguments, operation failure).
+.SH AUTHORS
+KOOMPI Team <team@koompi.org>
+.SH SEE ALSO
+.BR pacman (8),
+.BR paru (1),
+.BR yay (1)

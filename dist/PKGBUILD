@@ -1,0 +1,72 @@
+# Maintainer: KOOMPI Team <team@koompi.org>
+
+pkgname=koompi
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Unified tool for Arch Linux: local AI inference server + package management + system utilities"
+arch=('x86_64' 'aarch64')
+url="https://github.com/koompi/koompi"
+license=('MIT' 'Apache-2.0')
+depends=('gcc-libs' 'pacman')
+makedepends=('cargo' 'git')
+optdepends=(
+    'paru: AUR helper support'
+    'yay: AUR helper support'
+    'nvidia-utils: CUDA GPU acceleration'
+    'cuda: Build with --features cuda for NVIDIA GPU inference'
+)
+provides=('koompi')
+conflicts=('koompi-git')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "${pkgname}-${pkgver}"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "${pkgname}-${pkgver}"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release
+}
+
+check() {
+    cd "${pkgname}-${pkgver}"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo test --frozen --release
+}
+
+package() {
+    cd "${pkgname}-${pkgver}"
+
+    # Binary
+    install -Dm755 "target/release/koompi" "${pkgdir}/usr/bin/koompi"
+
+    # License
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+
+    # Man page
+    install -Dm644 "dist/koompi.1" "${pkgdir}/usr/share/man/man1/koompi.1"
+
+    # Shell completions
+    install -Dm644 "dist/completions/koompi.bash" \
+        "${pkgdir}/usr/share/bash-completion/completions/koompi"
+    install -Dm644 "dist/completions/koompi.zsh" \
+        "${pkgdir}/usr/share/zsh/site-functions/_koompi"
+    install -Dm644 "dist/completions/koompi.fish" \
+        "${pkgdir}/usr/share/fish/vendor_completions.d/koompi.fish"
+
+    # Default config
+    install -Dm644 "config/default.toml" \
+        "${pkgdir}/usr/share/koompi/default.toml"
+
+    # Documentation
+    install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+    for doc in docs/*.md; do
+        install -Dm644 "$doc" "${pkgdir}/usr/share/doc/${pkgname}/$(basename "$doc")"
+    done
+}

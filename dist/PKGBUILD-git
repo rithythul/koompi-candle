@@ -1,0 +1,64 @@
+# Maintainer: KOOMPI Team <team@koompi.org>
+
+pkgname=koompi-git
+pkgver=r0.SKIP
+pkgrel=1
+pkgdesc="Unified tool for Arch Linux: local AI inference server + package management + system utilities (git version)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/koompi/koompi"
+license=('MIT' 'Apache-2.0')
+depends=('gcc-libs' 'pacman')
+makedepends=('cargo' 'git')
+optdepends=(
+    'paru: AUR helper support'
+    'yay: AUR helper support'
+    'nvidia-utils: CUDA GPU acceleration'
+)
+provides=('koompi')
+conflicts=('koompi')
+source=("git+${url}.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd koompi
+    printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    cd koompi
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd koompi
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release
+}
+
+check() {
+    cd koompi
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo test --frozen --release
+}
+
+package() {
+    cd koompi
+
+    install -Dm755 "target/release/koompi" "${pkgdir}/usr/bin/koompi"
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+    install -Dm644 "dist/koompi.1" "${pkgdir}/usr/share/man/man1/koompi.1"
+
+    install -Dm644 "dist/completions/koompi.bash" \
+        "${pkgdir}/usr/share/bash-completion/completions/koompi"
+    install -Dm644 "dist/completions/koompi.zsh" \
+        "${pkgdir}/usr/share/zsh/site-functions/_koompi"
+    install -Dm644 "dist/completions/koompi.fish" \
+        "${pkgdir}/usr/share/fish/vendor_completions.d/koompi.fish"
+
+    install -Dm644 "config/default.toml" \
+        "${pkgdir}/usr/share/koompi/default.toml"
+    install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}
