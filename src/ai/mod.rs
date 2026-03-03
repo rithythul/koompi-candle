@@ -1,7 +1,9 @@
 pub mod api;
 pub mod assistant;
+pub mod backend;
 pub mod batch;
 pub mod cache;
+pub mod cloud;
 pub mod first_run;
 pub mod gpu;
 pub mod hardware;

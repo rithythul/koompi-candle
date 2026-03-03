@@ -3,19 +3,24 @@
 //! Launch with bare `koompi` (no subcommand). Provides a readline-style
 //! loop where users type naturally and the agent responds with text
 //! and/or actions.
+//!
+//! Supports both local (candle) and cloud (API) backends. Switch at
+//! runtime with `/local` and `/cloud`, or launch with `--cloud`.
 
 use anyhow::Result;
 use colored::Colorize;
 use std::io::{self, BufRead, Write};
-use tracing::info;
 
-use crate::agent::action::{self, Action};
+use crate::agent::action;
 use crate::agent::context::ConversationContext;
 use crate::agent::executor;
 use crate::agent::prompt;
 use crate::agent::skills::{SkillRegistry, ValidationResult};
-use crate::ai::inference::{GenerationConfig, InferenceEngine};
+use crate::ai::backend::{Backend, BackendPreference};
+use crate::ai::cloud::CloudProvider;
+use crate::ai::inference::GenerationConfig;
 use crate::ai::model_manager::ModelManager;
+use crate::config::settings;
 use crate::utils::output;
 
 /// Configuration for the REPL session.
@@ -28,6 +33,10 @@ pub struct ReplConfig {
     pub temperature: f64,
     /// Model to use (auto-detect if None).
     pub model: Option<String>,
+    /// Backend preference (local or cloud).
+    pub backend: BackendPreference,
+    /// Override cloud model name.
+    pub cloud_model: Option<String>,
 }
 
 impl Default for ReplConfig {
@@ -37,6 +46,8 @@ impl Default for ReplConfig {
             max_tokens: 2048,
             temperature: 0.7,
             model: None,
+            backend: BackendPreference::default(),
+            cloud_model: None,
         }
     }
 }
@@ -50,32 +61,15 @@ pub async fn start(config: ReplConfig) -> Result<()> {
         format!("v{}", env!("CARGO_PKG_VERSION")).dimmed()
     );
 
-    // Initialize model manager & load a model
-    let mut mgr = ModelManager::new()?;
+    // Initialize backend based on preference
+    let mut backend = init_backend(&config)?;
 
-    // First-run: download a model if none exist
-    if !mgr.has_models()? {
-        crate::ai::first_run::first_run_if_needed(&mgr).await?;
-        // Re-check after first-run
-        if !mgr.has_models()? {
-            output::error("No models available. Cannot start agent.");
-            output::info("Download a model: koompi models download <model>");
-            return Ok(());
-        }
-    }
-
-    // Load model
-    match &config.model {
-        Some(m) => mgr.load(m, config.context_length)?,
-        None => mgr.auto_load(config.context_length)?,
-    }
-
-    let model_name = mgr.active_model_name().unwrap_or("unknown").to_string();
     println!(
-        "  Model: {}  |  Type {} to exit\n",
-        model_name.green(),
-        "/quit".dimmed()
+        "  Backend: {}  |  Model: {}",
+        backend.name().green(),
+        backend.model_name().green(),
     );
+    println!("  Type {} to exit\n", "/quit".dimmed());
     output::separator();
 
     // Initialize skill registry (model-agnostic knowledge injection)
@@ -123,6 +117,12 @@ pub async fn start(config: ReplConfig) -> Result<()> {
             continue;
         }
 
+        // Limit input length to prevent context overflow
+        if input.len() > 10_000 {
+            output::warning("Input too long (>10KB). Please shorten the message.");
+            continue;
+        }
+
         // Handle REPL commands
         match input.as_str() {
             "/quit" | "/exit" | "/q" => {
@@ -136,8 +136,9 @@ pub async fn start(config: ReplConfig) -> Result<()> {
             }
             "/model" => {
                 output::info(&format!(
-                    "Current model: {}",
-                    mgr.active_model_name().unwrap_or("none").green()
+                    "Current model: {} ({})",
+                    backend.model_name().green(),
+                    backend.name().dimmed(),
                 ));
                 continue;
             }
@@ -163,14 +164,53 @@ pub async fn start(config: ReplConfig) -> Result<()> {
                 println!();
                 continue;
             }
+            "/backend" => {
+                output::info(&format!(
+                    "Backend: {} | Model: {}",
+                    backend.name().green(),
+                    backend.model_name().green(),
+                ));
+                continue;
+            }
+            "/cloud" => {
+                match switch_to_cloud(&config) {
+                    Ok(new_backend) => {
+                        backend = new_backend;
+                        output::success(&format!(
+                            "Switched to cloud: {} ({})",
+                            backend.model_name().green(),
+                            backend.name()
+                        ));
+                    }
+                    Err(e) => output::error(&format!("Failed to switch to cloud: {}", e)),
+                }
+                continue;
+            }
+            "/local" => {
+                match switch_to_local(&config) {
+                    Ok(new_backend) => {
+                        backend = new_backend;
+                        output::success(&format!(
+                            "Switched to local: {}",
+                            backend.model_name().green()
+                        ));
+                    }
+                    Err(e) => output::error(&format!("Failed to switch to local: {}", e)),
+                }
+                continue;
+            }
             _ if input.starts_with("/swap ") => {
                 let new_model = input.trim_start_matches("/swap ").trim();
-                match mgr.swap(new_model, config.context_length) {
-                    Ok(()) => output::success(&format!(
-                        "Switched to: {}",
-                        mgr.active_model_name().unwrap_or("unknown").green()
-                    )),
-                    Err(e) => output::error(&format!("Swap failed: {}", e)),
+                if let Some(mgr) = backend.manager_mut() {
+                    match mgr.swap(new_model, config.context_length) {
+                        Ok(()) => output::success(&format!(
+                            "Switched to: {}",
+                            mgr.active_model_name().unwrap_or("unknown").green()
+                        )),
+                        Err(e) => output::error(&format!("Swap failed: {}", e)),
+                    }
+                } else {
+                    output::warning("Model swap is only available in local mode. Use /local first.");
                 }
                 continue;
             }
@@ -181,36 +221,49 @@ pub async fn start(config: ReplConfig) -> Result<()> {
         ctx.add_user(&input);
 
         // ── Skill Orchestration ──────────────────────────────────────
-        // Select relevant skills and inject their knowledge into this
-        // specific turn. This is what makes it model-agnostic: the LLM
-        // gets domain expertise regardless of its training data.
         let skill_context = skill_registry.build_context(&input);
-        let mut augmented_prompt = ctx.build_prompt();
-        if !skill_context.is_empty() {
-            // Insert skill knowledge right before the assistant tag
-            // so the LLM has it fresh in context for this response.
-            if let Some(pos) = augmented_prompt.rfind("<|assistant|>") {
-                augmented_prompt.insert_str(pos, &skill_context);
-            } else {
-                augmented_prompt.push_str(&skill_context);
-            }
-        }
 
-        // Generate response
-        let engine = match mgr.engine_mut() {
-            Some(e) => e,
-            None => {
-                output::error("No model loaded.");
-                continue;
+        // ── Generate response ────────────────────────────────────────
+        let response = if backend.is_cloud() {
+            // Cloud: use structured messages
+            let mut messages = ctx.build_messages();
+            // Inject skill context into the last user message
+            if !skill_context.is_empty() {
+                if let Some(last_user) = messages.iter_mut().rev().find(|m| {
+                    matches!(m.role, crate::agent::context::Role::User)
+                }) {
+                    last_user.content = format!(
+                        "{}\n\n[Relevant system knowledge]\n{}",
+                        last_user.content, skill_context
+                    );
+                }
             }
-        };
+            match backend.generate_chat(&messages, &gen_config) {
+                Ok(out) => out.text,
+                Err(e) => {
+                    output::error(&format!("Cloud API error: {}", e));
+                    ctx.add_assistant("[error generating response]");
+                    continue;
+                }
+            }
+        } else {
+            // Local: use raw prompt
+            let mut augmented_prompt = ctx.build_prompt();
+            if !skill_context.is_empty() {
+                if let Some(pos) = augmented_prompt.rfind("<|assistant|>") {
+                    augmented_prompt.insert_str(pos, &skill_context);
+                } else {
+                    augmented_prompt.push_str(&skill_context);
+                }
+            }
 
-        let response = match engine.generate(&augmented_prompt, &gen_config) {
-            Ok(out) => out.text,
-            Err(e) => {
-                output::error(&format!("Generation error: {}", e));
-                ctx.add_assistant("[error generating response]");
-                continue;
+            match backend.generate(&augmented_prompt, &gen_config) {
+                Ok(out) => out.text,
+                Err(e) => {
+                    output::error(&format!("Generation error: {}", e));
+                    ctx.add_assistant("[error generating response]");
+                    continue;
+                }
             }
         };
 
@@ -273,8 +326,58 @@ pub async fn start(config: ReplConfig) -> Result<()> {
     }
 
     // Cleanup
-    mgr.unload();
+    backend.unload();
     Ok(())
+}
+
+// ─── Backend initialization helpers ──────────────────────────────────────────
+
+/// Initialize the appropriate backend from ReplConfig.
+fn init_backend(config: &ReplConfig) -> Result<Backend> {
+    match config.backend {
+        BackendPreference::Cloud => switch_to_cloud(config),
+        BackendPreference::Local => switch_to_local(config),
+    }
+}
+
+/// Create a cloud backend from config.
+fn switch_to_cloud(config: &ReplConfig) -> Result<Backend> {
+    let cfg = settings::load_config()?;
+
+    let model = config
+        .cloud_model
+        .as_deref()
+        .unwrap_or(&cfg.cloud.model);
+
+    let provider = CloudProvider::from_config(
+        &cfg.cloud.provider,
+        &cfg.cloud.base_url,
+        &cfg.cloud.api_key,
+        model,
+    )?;
+
+    Ok(Backend::cloud(provider))
+}
+
+/// Create a local backend by loading a model.
+fn switch_to_local(config: &ReplConfig) -> Result<Backend> {
+    let mut mgr = ModelManager::new()?;
+
+    // First-run: download a model if none exist
+    if !mgr.has_models()? {
+        // Can't do async first-run from a sync helper — just report the error
+        output::error("No local models available.");
+        output::info("Download a model first: koompi models download <model>");
+        output::info("Or use cloud mode: /cloud");
+        anyhow::bail!("No local models available");
+    }
+
+    match &config.model {
+        Some(m) => mgr.load(m, config.context_length)?,
+        None => mgr.auto_load(config.context_length)?,
+    }
+
+    Ok(Backend::local(mgr))
 }
 
 fn print_help() {
@@ -282,13 +385,19 @@ fn print_help() {
     println!("  {}",  "REPL Commands".bold().underline());
     println!("  {}  — Exit the session", "/quit".cyan());
     println!("  {}  — Clear conversation history", "/clear".cyan());
-    println!("  {}  — Show current model", "/model".cyan());
-    println!("  {} — Switch to a different model", "/swap <model>".cyan());
+    println!("  {}  — Show current model & backend", "/model".cyan());
+    println!("  {} — Show backend info", "/backend".cyan());
+    println!("  {} — Switch to a different local model", "/swap <model>".cyan());
     println!("  {} — List active skills", "/skills".cyan());
+    println!("  {} — Switch to cloud API", "/cloud".cyan());
+    println!("  {} — Switch to local model", "/local".cyan());
     println!("  {}  — Show this help", "/help".cyan());
     println!();
     println!("  {}", "Just type naturally — ask questions, give commands.".dimmed());
     println!("  {}", "Skills auto-inject domain knowledge (Arch, systemd, etc.)".dimmed());
     println!("  {}", "so any model gives correct, OS-specific answers.".dimmed());
+    println!();
+    println!("  {}", "Cloud config: koompi config set cloud.provider openai".dimmed());
+    println!("  {}", "              koompi config set cloud.api_key sk-...".dimmed());
     println!();
 }

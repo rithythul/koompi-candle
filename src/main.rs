@@ -6,6 +6,7 @@ use koompi::cli::commands::{
     BackupCommands, Cli, Commands, ConfigCommands, DevCommands, ModelCommands, MonitorCommands,
     NetCommands, SysCommands,
 };
+use koompi::ai::backend::BackendPreference;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -20,10 +21,20 @@ async fn main() -> Result<()> {
         )
         .init();
 
+    // Determine backend preference from flags
+    let backend_pref = if cli.cloud {
+        BackendPreference::Cloud
+    } else {
+        BackendPreference::Local
+    };
+
     match cli.command {
         // ── No subcommand → start agent REPL ─────────────────────────
         None => {
-            koompi::agent::repl::start(koompi::agent::repl::ReplConfig::default()).await?;
+            let mut repl_config = koompi::agent::repl::ReplConfig::default();
+            repl_config.backend = backend_pref;
+            repl_config.cloud_model = cli.cloud_model.clone();
+            koompi::agent::repl::start(repl_config).await?;
         }
 
         Some(command) => match command {

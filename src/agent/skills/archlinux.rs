@@ -124,9 +124,9 @@ WiFi:
 
     fn validate(&self, action: &Action) -> ValidationResult {
         match action {
-            // Warn about partial upgrades
-            Action::PkgInstall { .. } => ValidationResult::Warn(
-                "Consider running a full system update (pacman -Syu) before installing new packages to avoid partial upgrades.".into()
+            // Only warn if installing many packages at once (likely a big change)
+            Action::PkgInstall { packages, .. } if packages.len() >= 5 => ValidationResult::Warn(
+                "Installing many packages at once. Consider running pacman -Syu first to avoid partial upgrades.".into()
             ),
             _ => ValidationResult::Ok,
         }

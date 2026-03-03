@@ -11,6 +11,8 @@ pub struct KoompiConfig {
     pub ai: AiConfig,
     pub pkg: PkgConfig,
     pub sys: SysConfig,
+    #[serde(default)]
+    pub cloud: CloudConfig,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -42,6 +44,20 @@ pub struct SysConfig {
     pub health_warnings: bool,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CloudConfig {
+    /// Cloud provider: "openai", "anthropic", or "custom".
+    pub provider: String,
+    /// API key (can also use KOOMPI_CLOUD_API_KEY env var).
+    pub api_key: String,
+    /// Base URL for the provider API.
+    pub base_url: String,
+    /// Model name to use (e.g. "gpt-4o-mini", "claude-sonnet-4-20250514").
+    pub model: String,
+    /// Maximum tokens to generate per response.
+    pub max_tokens: usize,
+}
+
 impl Default for KoompiConfig {
     fn default() -> Self {
         Self {
@@ -66,6 +82,19 @@ impl Default for KoompiConfig {
             sys: SysConfig {
                 health_warnings: true,
             },
+            cloud: CloudConfig::default(),
+        }
+    }
+}
+
+impl Default for CloudConfig {
+    fn default() -> Self {
+        Self {
+            provider: "openai".to_string(),
+            api_key: String::new(),
+            base_url: "https://api.openai.com/v1".to_string(),
+            model: "gpt-4o-mini".to_string(),
+            max_tokens: 4096,
         }
     }
 }
@@ -152,6 +181,13 @@ pub fn set_config(key: &str, value: &str) -> Result<()> {
         "sys.health_warnings" => {
             config.sys.health_warnings = value.parse().context("Invalid boolean")?
         }
+        "cloud.provider" => config.cloud.provider = value.to_string(),
+        "cloud.api_key" => config.cloud.api_key = value.to_string(),
+        "cloud.base_url" => config.cloud.base_url = value.to_string(),
+        "cloud.model" => config.cloud.model = value.to_string(),
+        "cloud.max_tokens" => {
+            config.cloud.max_tokens = value.parse().context("Invalid max tokens")?
+        }
         _ => anyhow::bail!("Unknown config key: {key}"),
     }
 
@@ -178,6 +214,17 @@ pub fn get_config(key: &str) -> Result<()> {
         "pkg.confirm" => config.pkg.confirm.to_string(),
         "pkg.color" => config.pkg.color.to_string(),
         "sys.health_warnings" => config.sys.health_warnings.to_string(),
+        "cloud.provider" => config.cloud.provider,
+        "cloud.api_key" => {
+            if config.cloud.api_key.is_empty() {
+                "(not set)".to_string()
+            } else {
+                "****".to_string()
+            }
+        }
+        "cloud.base_url" => config.cloud.base_url,
+        "cloud.model" => config.cloud.model,
+        "cloud.max_tokens" => config.cloud.max_tokens.to_string(),
         _ => anyhow::bail!("Unknown config key: {key}"),
     };
 

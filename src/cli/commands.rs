@@ -32,6 +32,18 @@ pub struct Cli {
     /// Set log level (trace, debug, info, warn, error)
     #[arg(long, global = true, env = "KOOMPI_LOG")]
     pub log_level: Option<String>,
+
+    /// Use local model for inference (default)
+    #[arg(long, global = true)]
+    pub local: bool,
+
+    /// Use cloud API for inference
+    #[arg(long, global = true)]
+    pub cloud: bool,
+
+    /// Override cloud model (e.g. gpt-4o, claude-sonnet-4-20250514)
+    #[arg(long, global = true)]
+    pub cloud_model: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]

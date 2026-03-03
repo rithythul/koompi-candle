@@ -6,10 +6,27 @@
 use anyhow::{bail, Context, Result};
 use colored::Colorize;
 use std::process::Command;
+use std::time::Duration;
 use tracing::info;
 
 use crate::agent::action::{Action, SafetyLevel};
 use crate::utils::output;
+
+/// Maximum time a shell command can run before being killed (seconds).
+const SHELL_TIMEOUT_SECS: u64 = 120;
+
+/// Paths that must never be written to by the agent.
+const BLOCKED_WRITE_PATHS: &[&str] = &[
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/sudoers",
+    "/etc/gshadow",
+    "/boot/",
+    "/usr/lib/systemd/",
+    "/proc/",
+    "/sys/",
+    "/dev/",
+];
 
 /// Result of executing an action.
 #[derive(Debug, Clone)]
@@ -101,11 +118,26 @@ pub fn confirm_action(action: &Action) -> bool {
 
 async fn execute_shell(cmd: &str) -> Result<ActionResult> {
     info!("Executing shell: {}", cmd);
-    let output = Command::new("sh")
+
+    let child = tokio::process::Command::new("sh")
         .arg("-c")
         .arg(cmd)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .with_context(|| format!("Failed to run command: {}", cmd))?;
+
+    let timeout = Duration::from_secs(SHELL_TIMEOUT_SECS);
+    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(e)) => return Err(e.into()),
+        Err(_) => {
+            return Ok(ActionResult::err(format!(
+                "Command timed out after {}s: {}",
+                SHELL_TIMEOUT_SECS, cmd
+            )));
+        }
+    };
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -130,8 +162,16 @@ async fn execute_shell(cmd: &str) -> Result<ActionResult> {
 }
 
 async fn execute_pkg_install(packages: &[String], aur: bool) -> Result<ActionResult> {
-    let cmd = if aur {
-        // Try paru, fall back to yay
+    // Validate package names — only allow alphanumeric, dash, underscore, dot, plus
+    for pkg in packages {
+        if !pkg.chars().all(|c| c.is_alphanumeric() || "-_.+@".contains(c)) {
+            return Ok(ActionResult::err(format!(
+                "Invalid package name: '{}'. Refusing to execute.", pkg
+            )));
+        }
+    }
+
+    let mut args: Vec<&str> = if aur {
         let helper = if which::which("paru").is_ok() {
             "paru"
         } else if which::which("yay").is_ok() {
@@ -141,26 +181,97 @@ async fn execute_pkg_install(packages: &[String], aur: bool) -> Result<ActionRes
                 "No AUR helper found. Install paru or yay first.",
             ));
         };
-        format!("{} -S --noconfirm {}", helper, packages.join(" "))
+        vec![helper, "-S"]
     } else {
-        format!("sudo pacman -S --noconfirm {}", packages.join(" "))
+        vec!["sudo", "pacman", "-S"]
     };
 
-    execute_shell(&cmd).await
+    let pkg_refs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
+    args.extend(&pkg_refs);
+
+    info!("Executing: {}", args.join(" "));
+    let output = Command::new(args[0])
+        .args(&args[1..])
+        .output()
+        .with_context(|| "Failed to run package install")?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    let combined = if stderr.is_empty() { stdout } else { format!("{}\n{}", stdout, stderr) };
+
+    if output.status.success() {
+        Ok(ActionResult::ok(combined))
+    } else {
+        Ok(ActionResult::err(combined))
+    }
 }
 
 async fn execute_pkg_remove(packages: &[String], with_deps: bool) -> Result<ActionResult> {
+    for pkg in packages {
+        if !pkg.chars().all(|c| c.is_alphanumeric() || "-_.+@".contains(c)) {
+            return Ok(ActionResult::err(format!(
+                "Invalid package name: '{}'. Refusing to execute.", pkg
+            )));
+        }
+    }
+
     let flag = if with_deps { "-Rns" } else { "-R" };
-    let cmd = format!("sudo pacman {} --noconfirm {}", flag, packages.join(" "));
-    execute_shell(&cmd).await
+    let mut args = vec!["sudo", "pacman", flag];
+    let pkg_refs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
+    args.extend(&pkg_refs);
+
+    info!("Executing: {}", args.join(" "));
+    let output = Command::new(args[0])
+        .args(&args[1..])
+        .output()
+        .with_context(|| "Failed to run package remove")?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    let combined = if stderr.is_empty() { stdout } else { format!("{}\n{}", stdout, stderr) };
+
+    if output.status.success() {
+        Ok(ActionResult::ok(combined))
+    } else {
+        Ok(ActionResult::err(combined))
+    }
 }
 
 async fn execute_pkg_update(packages: Option<&[String]>) -> Result<ActionResult> {
-    let cmd = match packages {
-        Some(pkgs) => format!("sudo pacman -S --noconfirm {}", pkgs.join(" ")),
-        None => "sudo pacman -Syu --noconfirm".to_string(),
+    let mut args = vec!["sudo", "pacman"];
+    match packages {
+        Some(pkgs) => {
+            for pkg in pkgs {
+                if !pkg.chars().all(|c| c.is_alphanumeric() || "-_.+@".contains(c)) {
+                    return Ok(ActionResult::err(format!(
+                        "Invalid package name: '{}'. Refusing to execute.", pkg
+                    )));
+                }
+            }
+            args.push("-S");
+            let pkg_refs: Vec<&str> = pkgs.iter().map(|s| s.as_str()).collect();
+            args.extend(pkg_refs);
+        }
+        None => {
+            args.push("-Syu");
+        }
     };
-    execute_shell(&cmd).await
+
+    info!("Executing: {}", args.join(" "));
+    let output = Command::new(args[0])
+        .args(&args[1..])
+        .output()
+        .with_context(|| "Failed to run package update")?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    let combined = if stderr.is_empty() { stdout } else { format!("{}\n{}", stdout, stderr) };
+
+    if output.status.success() {
+        Ok(ActionResult::ok(combined))
+    } else {
+        Ok(ActionResult::err(combined))
+    }
 }
 
 async fn execute_pkg_search(query: &str, aur: bool) -> Result<ActionResult> {
@@ -262,7 +373,35 @@ async fn execute_model_recommend() -> Result<ActionResult> {
     }
 }
 
+/// Check if a path is in the blocked list.
+fn is_blocked_path(path: &str) -> bool {
+    let canonical = std::path::Path::new(path);
+    // Expand to absolute path for checking
+    let abs = if canonical.is_absolute() {
+        canonical.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_default()
+            .join(canonical)
+    };
+    let abs_str = abs.to_string_lossy();
+
+    for blocked in BLOCKED_WRITE_PATHS {
+        if abs_str.starts_with(blocked) || abs_str == blocked.trim_end_matches('/') {
+            return true;
+        }
+    }
+    false
+}
+
 async fn execute_file_read(path: &str) -> Result<ActionResult> {
+    // Block sensitive paths
+    if is_blocked_path(path) {
+        return Ok(ActionResult::err(format!(
+            "Refused to read sensitive path: {}", path
+        )));
+    }
+
     match std::fs::read_to_string(path) {
         Ok(content) => {
             // Limit output size
@@ -281,6 +420,13 @@ async fn execute_file_read(path: &str) -> Result<ActionResult> {
 }
 
 async fn execute_file_write(path: &str, content: &str) -> Result<ActionResult> {
+    // Block sensitive paths
+    if is_blocked_path(path) {
+        return Ok(ActionResult::err(format!(
+            "Refused to write to sensitive path: {}", path
+        )));
+    }
+
     // Create parent directories
     if let Some(parent) = std::path::Path::new(path).parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -297,25 +443,46 @@ async fn execute_file_write(path: &str, content: &str) -> Result<ActionResult> {
 }
 
 async fn execute_file_create(path: &str, content: &str, format: &str) -> Result<ActionResult> {
+    // Block sensitive paths
+    if is_blocked_path(path) {
+        return Ok(ActionResult::err(format!(
+            "Refused to create file at sensitive path: {}", path
+        )));
+    }
+
     match format {
         "txt" | "text" => execute_file_write(path, content).await,
         "md" | "markdown" => execute_file_write(path, content).await,
         "pdf" => {
             // Try typst first, then pandoc
             if which::which("typst").is_ok() {
-                // Write temp .typ file, compile to PDF
-                let tmp = format!("{}.typ", path);
+                let tmp_dir = std::env::temp_dir();
+                let tmp = tmp_dir.join(format!("koompi_{}.typ", std::process::id()));
                 std::fs::write(&tmp, content)?;
-                let result = execute_shell(&format!("typst compile '{}' '{}'", tmp, path)).await;
+                let status = Command::new("typst")
+                    .args(["compile", &tmp.to_string_lossy(), path])
+                    .status()
+                    .context("Failed to run typst")?;
                 let _ = std::fs::remove_file(&tmp);
-                result
+                if status.success() {
+                    Ok(ActionResult::ok(format!("Created PDF: {}", path)))
+                } else {
+                    Ok(ActionResult::err("typst compilation failed"))
+                }
             } else if which::which("pandoc").is_ok() {
-                let tmp = format!("{}.md", path);
+                let tmp_dir = std::env::temp_dir();
+                let tmp = tmp_dir.join(format!("koompi_{}.md", std::process::id()));
                 std::fs::write(&tmp, content)?;
-                let result =
-                    execute_shell(&format!("pandoc '{}' -o '{}'", tmp, path)).await;
+                let status = Command::new("pandoc")
+                    .args([&tmp.to_string_lossy().to_string(), "-o", path])
+                    .status()
+                    .context("Failed to run pandoc")?;
                 let _ = std::fs::remove_file(&tmp);
-                result
+                if status.success() {
+                    Ok(ActionResult::ok(format!("Created PDF: {}", path)))
+                } else {
+                    Ok(ActionResult::err("pandoc conversion failed"))
+                }
             } else {
                 Ok(ActionResult::err(
                     "Neither typst nor pandoc found. Install one: sudo pacman -S typst",
@@ -324,12 +491,19 @@ async fn execute_file_create(path: &str, content: &str, format: &str) -> Result<
         }
         "docx" => {
             if which::which("pandoc").is_ok() {
-                let tmp = format!("{}.md", path);
+                let tmp_dir = std::env::temp_dir();
+                let tmp = tmp_dir.join(format!("koompi_{}.md", std::process::id()));
                 std::fs::write(&tmp, content)?;
-                let result =
-                    execute_shell(&format!("pandoc '{}' -o '{}'", tmp, path)).await;
+                let status = Command::new("pandoc")
+                    .args([&tmp.to_string_lossy().to_string(), "-o", path])
+                    .status()
+                    .context("Failed to run pandoc")?;
                 let _ = std::fs::remove_file(&tmp);
-                result
+                if status.success() {
+                    Ok(ActionResult::ok(format!("Created DOCX: {}", path)))
+                } else {
+                    Ok(ActionResult::err("pandoc conversion failed"))
+                }
             } else {
                 Ok(ActionResult::err(
                     "pandoc not found. Install: sudo pacman -S pandoc",
@@ -348,7 +522,21 @@ async fn execute_net_status() -> Result<ActionResult> {
 }
 
 async fn execute_open_url(url: &str) -> Result<ActionResult> {
-    let cmd = format!("xdg-open '{}' 2>/dev/null &", url);
-    execute_shell(&cmd).await?;
-    Ok(ActionResult::ok(format!("Opened: {}", url)))
+    // Validate URL doesn't contain shell metacharacters
+    if url.contains('`') || url.contains('$') || url.contains(';') || url.contains('|') {
+        return Ok(ActionResult::err(format!(
+            "URL contains suspicious characters: {}", url
+        )));
+    }
+
+    let output = Command::new("xdg-open")
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+
+    match output {
+        Ok(_) => Ok(ActionResult::ok(format!("Opened: {}", url))),
+        Err(e) => Ok(ActionResult::err(format!("Failed to open URL: {}", e))),
+    }
 }

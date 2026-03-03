@@ -107,7 +107,7 @@ pub fn detect() -> HardwareProfile {
     sys.refresh_all();
 
     let ram_total = sys.total_memory();
-    let ram_available = ram_total.saturating_sub(sys.used_memory());
+    let ram_available = sys.available_memory();
     let cpu_cores = sys.cpus().len();
     let cpu_name = sys
         .cpus()
